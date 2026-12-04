@@ -174,6 +174,59 @@ final class StatsStore: ObservableObject {
         }
     }
 
+    // MARK: - バックアップ
+
+    /// 保存データのファイルサイズ（バイト数）。保存ファイルが無ければ nil。
+    var savedDataBytes: Int? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: saveURL.path),
+              let size = attrs[.size] as? NSNumber else {
+            return nil
+        }
+        return size.intValue
+    }
+
+    /// 保存データをバックアップ用ファイルとして一時フォルダにコピーし、そのURLを返す。
+    func makeBackupFile() -> URL? {
+        guard FileManager.default.fileExists(atPath: saveURL.path) else {
+            return nil
+        }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SpotifyStats-backup.json")
+        try? FileManager.default.removeItem(at: tmp)
+        do {
+            try FileManager.default.copyItem(at: saveURL, to: tmp)
+            return tmp
+        } catch {
+            return nil
+        }
+    }
+
+    /// バックアップファイル（このアプリの保存形式JSON）から復元する。
+    /// 既存データとは重複を除いてマージされるので、現在のデータが失われることはない。
+    func restoreBackup(_ url: URL) {
+        guard !isBusy else { return }
+        isBusy = true
+        statusText = "バックアップを復元中…"
+        progressText = "読み込み中…"
+        Task.detached(priority: .userInitiated) {
+            let fresh = Self.loadEntriesFromDisk(url: url)
+            let existing = await MainActor.run { [weak self] in self?.entries ?? [] }
+            let merged = Self.mergeEntries(existing: existing, fresh: fresh)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if fresh.isEmpty {
+                    self.statusText = "バックアップから再生履歴が読み取れませんでした。このアプリで書き出したファイルか確認してください。"
+                } else {
+                    self.entries = merged.entries
+                    self.saveSnapshot(merged.entries)
+                    self.statusText = "バックアップから復元しました（\(Fmt.num(merged.added)) 件を追加、全 \(Fmt.num(merged.entries.count)) 件）"
+                }
+                self.isBusy = false
+                self.progressText = ""
+            }
+        }
+    }
+
     func deleteAllData() {
         entries = []
         statusText = ""

@@ -5,6 +5,13 @@ struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showDeleteConfirm = false
     @State private var shareItem: ShareableImage?
+    @State private var backupItem: BackupFileItem? = nil
+    @State private var showRestorePicker = false
+
+    private struct BackupFileItem: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
 
     private var list: [PlayEntry] { model.filtered(store.entries) }
 
@@ -41,6 +48,17 @@ struct HomeView: View {
             }
             .sheet(item: $shareItem) { item in
                 ActivityView(items: [item.image])
+            }
+            .sheet(item: $backupItem) { item in
+                ActivityView(items: [item.url])
+            }
+            .sheet(isPresented: $showRestorePicker) {
+                DocumentPicker(types: [.json], allowsMultiple: false) { urls in
+                    showRestorePicker = false
+                    if let url = urls.first {
+                        store.restoreBackup(url)
+                    }
+                }
             }
         }
     }
@@ -226,7 +244,24 @@ struct HomeView: View {
                 LabeledContent("読み込み済み", value: "\(Fmt.num(store.entries.count)) 件")
                 LabeledContent("履歴の期間", value: "\(Fmt.date(mn)) 〜 \(Fmt.date(mx))")
             }
+            if let bytes = store.savedDataBytes {
+                LabeledContent("保存サイズ", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+            }
             ImportButton(title: "追加で読み込む")
+            Button {
+                if let url = store.makeBackupFile() {
+                    backupItem = BackupFileItem(url: url)
+                }
+            } label: {
+                Label("バックアップを書き出す", systemImage: "square.and.arrow.up")
+            }
+            .disabled(store.entries.isEmpty || store.isBusy)
+            Button {
+                showRestorePicker = true
+            } label: {
+                Label("バックアップから復元", systemImage: "square.and.arrow.down")
+            }
+            .disabled(store.isBusy)
             if store.isBusy {
                 HStack {
                     ProgressView()
